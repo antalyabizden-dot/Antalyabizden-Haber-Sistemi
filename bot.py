@@ -4,10 +4,12 @@ import json
 import re
 import html
 import urllib.request
-import urllib.error
 import xml.etree.ElementTree as ET
 
-BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
+if not BOT_TOKEN:
+    raise RuntimeError("TELEGRAM_BOT_TOKEN GitHub Secrets içinde tanımlı değil.")
+
 CHANNEL = "@antalyabizden"
 STATE_FILE = "sent_items.json"
 
@@ -19,22 +21,28 @@ FEEDS = {
     "HaberX": "https://www.haberx.com/yerel/antalya-haberleri-yerel/feed/",
     "Antalya Hakkında": "https://www.antalyahakkinda.com/rss",
 }
-}
+
+
+def etiket(element):
+    return element.tag.split("}")[-1].lower()
+
+
+def alan(element, isim):
+    isim = isim.lower()
+
+    for child in element.iter():
+        if etiket(child) == isim:
+            if isim == "link":
+                return child.attrib.get("href") or (child.text or "")
+            return "".join(child.itertext())
+
+    return ""
 
 
 def temizle(metin):
     metin = re.sub(r"<[^>]+>", " ", metin or "")
     metin = html.unescape(metin)
     return re.sub(r"\s+", " ", metin).strip()
-
-
-def alan(element, isim):
-    for child in element.iter():
-        if child.tag.split("}")[-1].lower() == isim.lower():
-            if isim.lower() == "link":
-                return child.attrib.get("href") or (child.text or "")
-            return child.text or ""
-    return ""
 
 
 def rss_oku(url):
@@ -48,18 +56,24 @@ def rss_oku(url):
 
     kok = ET.fromstring(xml)
 
-    entries = kok.findall(".//item")
-    if not entries:
-        entries = kok.findall(".//{*}entry")
+    entries = [
+        eleman for eleman in kok.iter()
+        if etiket(eleman) in ("item", "entry")
+    ]
 
     haberler = []
 
     for item in entries:
         baslik = temizle(alan(item, "title"))
+
         link = alan(item, "link").strip()
+
         aciklama = temizle(
-            alan(item, "description") or alan(item, "summary")
+            alan(item, "description")
+            or alan(item, "summary")
+            or alan(item, "encoded")
         )
+
         kimlik = (
             alan(item, "guid")
             or alan(item, "id")
@@ -107,8 +121,18 @@ def durum_oku():
     if not os.path.exists(STATE_FILE):
         return None
 
-    with open(STATE_FILE, "r", encoding="utf-8") as dosya:
-        return json.load(dosya)
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as dosya:
+            veri = json.load(dosya)
+
+        if isinstance(veri, list):
+            return veri
+
+        return []
+
+    except (json.JSONDecodeError, OSError) as hata:
+        print("Haber geçmişi okunamadı:", hata)
+        return []
 
 
 def durum_kaydet(gorulen):
@@ -122,13 +146,10 @@ def durum_kaydet(gorulen):
 
 
 def ana():
-    gorulen = durum_oku()
-    ilk_calistirma = gorulen is None
+    onceki_durum = durum_oku()
+    ilk_calistirma = onceki_durum is None
 
-    if gorulen is None:
-        gorulen = set()
-    else:
-        gorulen = set(gorulen)
+    gorulen = set(onceki_durum or [])
 
     yeni_haberler = []
     basarili_kaynak = 0
@@ -138,24 +159,26 @@ def ana():
             haberler = rss_oku(adres)
             basarili_kaynak += 1
 
-            if ilk_calistirma:
-                for haber in haberler:
-                    gorulen.add(haber["id"])
-                print(kaynak, "ilk tarama tamamlandı.")
-                continue
+            print(kaynak, len(haberler), "haber bulundu.")
 
             for haber in haberler:
-                if haber["id"] not in gorulen:
-                    yeni_haberler.append((kaynak, haber))
-                    gorulen.add(haber["id"])
+                kimlik = haber["id"]
 
-            print(kaynak, len(haberler), "haber bulundu.")
+                if kimlik not in gorulen:
+                    yeni_haberler.append((kaynak, haber))
+
+                    # Aynı haberin farklı kaynaklardan tekrar eklenmesini önle.
+                    gorulen.add(kimlik)
 
         except Exception as hata:
             print(kaynak, "kaynak hatası:", hata)
 
+    if basarili_kaynak == 0:
+        raise RuntimeError("Hiçbir RSS kaynağına ulaşılamadı.")
+
     if ilk_calistirma:
         durum_kaydet(gorulen)
+
         telegram_gonder(
             "📰 ANTALYABİZDEN\n\n"
             "Haber botumuz başarıyla kuruldu!\n"
@@ -163,21 +186,16 @@ def ana():
             "Yeni Antalya haberleri otomatik paylaşılacak.\n\n"
             "#Antalya #Antalyabizden"
         )
+
         print("İlk kurulum tamamlandı.")
         return
-
-    if basarili_kaynak == 0:
-        raise RuntimeError("Hiçbir RSS kaynağına ulaşılamadı.")
 
     gonderilen = 0
 
     for kaynak, haber in yeni_haberler:
-        aciklama = haber["description"][:600]
-
         mesaj = (
             "📰 ANTALYABİZDEN\n\n"
             f"📌 {haber['title']}\n\n"
-            f"{aciklama}\n\n"
             f"🔗 Kaynak: {haber['link']}\n\n"
             "#Antalya #Antalyabizden"
         )
@@ -192,8 +210,10 @@ def ana():
             gorulen.discard(haber["id"])
 
     durum_kaydet(gorulen)
+
     print("Toplam gönderilen haber:", gonderilen)
 
 
 if __name__ == "__main__":
     ana()
+    
