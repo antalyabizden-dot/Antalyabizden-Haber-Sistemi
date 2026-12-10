@@ -33,5 +33,6 @@ jobs:
           git config user.email "bot@users.noreply.github.com"
           git add sent_items.json
           git diff --cached --quiet || git commit -m "Haber geçmişini güncelle"
-          git push
+          git pull --rebase origin main
+          git push origin main
           
