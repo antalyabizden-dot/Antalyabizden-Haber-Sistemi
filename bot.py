@@ -16,8 +16,9 @@ FEEDS = {
     "Antalya Basın": "https://www.antalyabasin.com.tr/rss/antalya",
     "Şehrim Antalya": "https://www.sehrimantalya.com/rss/antalya",
     "AntalyaMag": "https://antalyamag.com/rss/kategori/antalya-haber",
-    "HaberX": "https://www.haberx.com/yerel/antalya-haberleri-yerel/feed/"
+    "HaberX": "https://www.haberx.com/yerel/antalya-haberleri-yerel/feed/",
     "Antalya Hakkında": "https://www.antalyahakkinda.com/rss",
+}
 }
 
 
